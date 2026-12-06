@@ -1,0 +1,73 @@
+#!/bin/sh
+# Print a key pair: the public key (e n), then the private key (d n).
+
+set -ef
+
+die() {
+	printf '%s: %s\n' "${0##*/}" "$*" >&2
+	exit 1
+}
+
+# Two random bytes as a number from 0 to 65535.
+rand() {
+	od -An -N2 -tu2 /dev/urandom | tr -d ' '
+}
+
+try() {
+	awk -v a="$(rand)" -v b="$(rand)" '
+	function isprime(x,    i) {
+		for (i = 2; i * i <= x; i++) {
+			if (x % i == 0) {
+				return 0
+			}
+		}
+		return 1
+	}
+	function gcd(x, y) {
+		return y ? gcd(y, x % y) : x
+	}
+	function inverse(e, m,    t, nt, r, nr, q, x) {
+		t = 0
+		nt = 1
+		r = m
+		nr = e
+		while (nr) {
+			q = int(r / nr)
+			x = t - q * nt
+			t = nt
+			nt = x
+			x = r - q * nr
+			r = nr
+			nr = x
+		}
+		return t < 0 ? t + m : t
+	}
+	BEGIN {
+		for (i = 131; i < 256; i++) {
+			if (isprime(i)) {
+				primes[np++] = i
+			}
+		}
+		p = primes[a % np]
+		q = primes[b % np]
+		if (p == q) {
+			exit 1
+		}
+		n = p * q
+		e = 7
+		l = (p - 1) * (q - 1) / gcd(p - 1, q - 1)
+		if (gcd(e, l) != 1) {
+			exit 1
+		}
+		printf "%d %d\n%d %d\n", e, n, inverse(e, l), n
+	}'
+}
+
+main() {
+	[ -r /dev/urandom ] || die "no /dev/urandom"
+	until try; do
+		:
+	done
+}
+
+main "$@"

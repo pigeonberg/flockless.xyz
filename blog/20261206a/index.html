@@ -1,0 +1,285 @@
+<!doctype html><html lang=en><head><title>Flockless: ./blog/20261206a/</title><meta charset=UTF-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=description content="Joseph's personal website"><meta name=theme-color content="#000000"><link rel=stylesheet href=/theme/style.css><script src=/theme/copy.js defer></script><script src=/theme/preview.js defer></script><link rel=icon href=/theme/profile.svg type=image/svg+xml><link rel=alternate type=application/atom+xml title=Flockless href=/atom.xml></head><body><header class=banner><div class=banner-inner><img class=banner-pfp src=/theme/profile.svg alt="Flockless profile picture" width=96 height=96><div class=banner-text><h1><a href=/>flockless</a></h1><p>Joseph's personal website</div><nav class=sites aria-label=Sites><a href=/ title="Joseph's personal website" aria-current=page>meta</a>
+<a href=https://media.flockless.xyz/ title="Joseph's personal media host">media</a></nav></div></header><div class=page><pre>
+Public Key Encryption in Brainfuck                                    2026-12-06
+________________________________________________________________________________
+
+One of the greatest innovations freeing man from censorship and totalitarianism
+has been public and private keys. You can hand a stranger a lock, keep the key
+to yourself, and they can still send you something that nobody else on the
+planet can read. This whole exchange can be done on the open internet.
+Underneath it is nothing but maths, allowing you to implement this in anything.
+
+To prove that, I built it in brainfuck: a language with eight commands, no
+multiply or if statements. This post covers the idea, how the program works and
+how to run it. I will not teach the fundamentals of brainfuck here, the esolang
+wiki does it better than I could ever dream of:
+<a href=https://esolangs.org/wiki/Brainfuck>https://esolangs.org/wiki/Brainfuck</a>
+
+I am also assuming you already know how public and private keys work. If you
+do not, the Wikipedia article on public-key cryptography [<a class=t href=#0>0</a>] is a good place to
+start.
+
+--- <span id=001>[<a class=t href=#001>001</a>]</span> The Maths ------------------------------------------------------------
+
+ RSA [<a class=t href=#1>1</a>] needs a modulus n, which is the product of two primes, and a pair of
+ exponents e and d that undo each other. Locking and unlocking are the same sum
+ with a different exponent. Here m is the message as a number and c is the
+ locked version:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | lock:    c = m to the power e, mod n                                       |
+ | unlock:  m = c to the power d, mod n                                       |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ Here is a key small enough to work out by hand, and the one I use for every
+ example in this post:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | primes            p = 181 and q = 191                                      |
+ | modulus           n = 181 x 191 = 34571                                    |
+ | wrap length       lcm(180, 190) = 3420                                     |
+ | public exponent   e = 7, which shares no factor with 3420                  |
+ | private exponent  d = 2443, because 7 x 2443 = 17101 = 5 x 3420 + 1        |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ That last row is why it works. Locking and then unlocking raises m to the power
+ e x d, which is one more than a multiple of the wrap length. Powers wrap around
+ after that many steps, so you land back on m.
+
+ The public key is the pair 7 and 34571, and the private key is 2443 and 34571.
+ To get d from the public key you need the wrap length, which needs p and q,
+ which means factoring n. For a real key that is hopeless. For 34571 it is
+ instant:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | $ factor 34571                                                             |
+ | 34571: 181 191                                                             |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ The program works on two characters at a time. For hi that is
+ m = 104 x 128 + 105 = 13417, and 13417 to the power 7, mod 34571, is 20148.
+ Unlocking 20148 with d = 2443 gives 13417 again, which splits back into h and
+ i. Two 7-bit characters make 14 bits, so every pair is below 16384, and that is
+ why the modulus has to be bigger than that.
+
+ What matters for the rest of this post is that every step is a multiplication,
+ a remainder or a comparison. No special hardware and no library. Anything that
+ can do those three things can do RSA, and brainfuck can just about manage them.
+
+
+--- <span id=002>[<a class=t href=#002>002</a>]</span> The Hard Part: Comparing ---------------------------------------------
+
+ Brainfuck has no way to add two cells, no multiply, no compare, no if and no
+ function call. Everything is built from loops that count a cell down to zero.
+ Modular arithmetic comes down to one question asked over and over: is this
+ number smaller than that one? Brainfuck cannot ask it, so the whole program
+ rests on a small trick that can.
+
+ The idea is to count both numbers down at the same time. Whichever hits zero
+ first was the smaller, and what is left in the other one is the difference. The
+ catch is that a loop only watches one cell, and here we need to stop when
+ either of two cells runs out. Here is the layout of the tape:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | tape:   c0   c1   c2   c3   c4                                             |
+ |          1    0    a    b    0                                             |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ And this is the trick, which starts with the pointer on c2:
+
+<span class=code>[-&gt;-[&gt;]&lt;&lt;]</span>
+ Each pass takes 1 off c2, steps to c3 and takes 1 off that. Then [>] is the
+ clever part. If c3 is still not zero it slides right onto the zero in c4, and
+ the two moves left put the pointer back on c2 for another pass. If c3 has hit
+ zero, [>] does nothing, the pointer stays on c3, and the two moves left land on
+ the zero in c1 instead, which ends the loop. Either number running out stops
+ it. A short tail, <[>], walks the pointer back to the same place whichever way
+ the loop ended, and that is why c0 must always hold a 1.
+
+ Everything else is built on that one trick:
+
+ * A number gets two cells, a high one and a low one, so it can reach 65535.
+   Adding is adding the low cells and then the high cells plus a carry. The
+   carry is a compare: the low cells overflowed exactly when the wrapped result
+   is smaller than what was added.
+ * Adding modulo n never builds a number bigger than n. Work out the room left,
+   which is n minus x. If y is smaller than that, just add, and if not the
+   answer is y minus the room.
+ * Multiplying is doubling and adding, one bit at a time.
+ * Raising to a power is the same idea one level up, called square and
+   multiply:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | r, b = 1, m                                                                |
+ | while e:                                                                   |
+ |     if e % 2:                                                              |
+ |         r = r * b % n                                                      |
+ |     b = b * b % n                                                          |
+ |     e = e // 2                                                             |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ The brainfuck is that loop, with every line of it made from the compare, the
+ usual move and copy loops, and the if and else trick: a loop that clears its
+ own condition so it can only run once.
+
+ Numbers go in and out as decimal text. Reading is n = n x 10 + digit, with the
+ multiply done as ten adds in a loop. Writing takes away 10000 as many times as
+ it fits and prints that count, then does the same with 1000, 100 and 10.
+
+ Locking and unlocking are the same sum, so one program does both. Only the
+ reading and the writing differ: locking reads pairs of characters and writes
+ numbers, and unlocking reads numbers and writes pairs of characters.
+
+ The finished program is 29,095 commands. I did not write them by hand. A small
+ throwaway script emitted them and kept track of where the pointer was, which is
+ the only way to stay sane with 140 cells to walk around.
+
+
+--- <span id=003>[<a class=t href=#003>003</a>]</span> Getting Some Entropy -------------------------------------------------
+
+ Brainfuck is completely predictable, so it cannot make randomness, and a key
+ made from numbers you typed yourself is not much of a key. Keys need entropy,
+ and your operating system has plenty. This POSIX script takes two random
+ numbers from /dev/urandom and uses them to pick the primes. @/<a href=/blog/20261206a/assets/keygen>assets/keygen</a>
+
+ The two random numbers each pick a prime from those between 131 and 251. That
+ range keeps the modulus between 17947 and 60491, which is inside the 16384 to
+ 65535 that the two cell numbers need. The exponent is fixed at 7, because a
+ small public exponent makes locking quick. If both draws land on the same
+ prime, or 7 shares a factor with the wrap length, the script throws the numbers
+ away and draws again. The inverse function is the extended Euclidean algorithm,
+ which finds d. The script could most definitely be written in brainfuck, but
+ that's a lot of work I'm not ready to do right now. Maybe you can take on the
+ challenge yourself?
+
+ Run it like this:
+
+<span class=code>sh keygen</span>
+ You get the public key on the first line and the private key on the second.
+ Yours will differ every time:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | 7 27331                                                                    |
+ | 643 27331                                                                  |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ Give the first line to anyone. Keep the second to yourself. For the rest of
+ this post I will stick with the hand-worked key from earlier.
+
+
+--- <span id=004>[<a class=t href=#004>004</a>]</span> Running It -----------------------------------------------------------
+
+ The program is plain brainfuck, so any compiler or interpreter will run it as
+ long as cells wrap round at 256, reading past the end of input gives 0, and the
+ tape is long enough (it uses about 140 cells). It is heavy, with roughly 12
+ million commands to lock one pair of characters and 48 million to unlock one,
+ so a compiler beats an interpreter here. I use bfc from bftools [<a class=t href=#2>2</a>], but use
+ whatever you like, because choosing is half the fun of brainfuck.
+
+ The program itself is here, raw: just the 29,095 commands, folded at 80
+ columns, with no comments: @/<a href=/blog/20261206a/assets/bfrsa.bf>assets/bfrsa.bf</a>
+
+ The first line of input is the key, written as mode, exponent and modulus. A
+ mode of 1 locks and a mode of 0 unlocks. After that comes the message, or the
+ numbers if you are unlocking. Compile it, then lock a message with the public
+ key:
+
+<span class=code>bfc bfrsa.bf
+printf '1 7 34571\nhello world\n' | ./bfrsa &gt; secret.txt
+cat secret.txt</span>
+ That prints the locked numbers:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | 21882 32647 13352 26472 24497 28701                                        |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ Now unlock them with the private key:
+
+<span class=code>(printf '0 2443 34571\n'; cat secret.txt) | ./bfrsa</span>
+ And the message comes back:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | hello world                                                                |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ Locking uses the public key and unlocking uses the private key. Compiled with
+ bfc, each direction takes well under a tenth of a second for hello world.
+
+ Try unlocking with the public key and you get nothing useful, because the key
+ that locked a message cannot be the one that unlocks it:
+
+<span class=code>(printf '0 7 34571\n'; cat secret.txt) | ./bfrsa | od -An -c</span>
+ The output is just noise:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ |  202 037 023 024   I   r 265   8 357   M 355   d                           |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ The two keys are symmetrical, though. Whatever one locks, the other unlocks.
+ Lock with your private key and anyone can open it with your public key, which
+ proves the message came from you. That is the idea behind digital signatures.
+
+
+--- <span id=005>[<a class=t href=#005>005</a>]</span> Closing notes --------------------------------------------------------
+
+ Do not use it to protect anything. It is a toy, and these are the reasons:
+
+ * The modulus is tiny. 34571 splits into its two primes in an instant, and
+   anyone who has the primes has the private key. Real keys are thousands of
+   bits long.
+ * There are only 16,384 possible blocks. Lock every one of them with the public
+   key and you have a codebook, with no factoring needed.
+ * The same pair of characters always locks to the same number. Look at what
+   happens with a repeating message:
+
+<span class=code>printf '1 7 34571\nabababab\n' | ./bfrsa</span>
+ It gives the same number four times:
+
+ +----------------------------------------------------------------------------+
+ |                                                                            |
+ | 26571 26571 26571 26571 21700                                              |
+ |                                                                            |
+ +----------------------------------------------------------------------------+
+
+ That makes it a substitution cipher with a 16,384-letter alphabet. Count
+ which numbers turn up most often, guess that they are common pairs like "e "
+ and "th", and frequency analysis takes it apart. Real RSA pads every block
+ with random bytes before locking it, in a scheme called OAEP [<a class=t href=#3>3</a>], so the same
+ message never locks to the same thing twice. This is out of scope for this
+ program. @/<span class=img-preview><a href=/blog/20261206a/assets/cheeto.webp>assets/cheeto.webp</a><img src=/blog/20261206a/assets/cheeto.webp></span>
+
+ But sure, look it, that's grand for me. The point was to see the idea in its
+ barest form, and it works. So I'm more than fucking happy.
+
+
+--- <span id=006>[<a class=t href=#006>006</a>]</span> References -----------------------------------------------------------
+
+ <span id=0>[<a class=t href=#0>0</a>]</span> Public-key cryptography:
+     <a href=https://en.wikipedia.org/wiki/Public-key_cryptography>https://en.wikipedia.org/wiki/Public-key_cryptography</a>
+ <span id=1>[<a class=t href=#1>1</a>]</span> RSA: <a href=https://en.wikipedia.org/wiki/RSA_cryptosystem>https://en.wikipedia.org/wiki/RSA_cryptosystem</a>
+ <span id=2>[<a class=t href=#2>2</a>]</span> bftools: <a href=https://codeberg.org/pigeon/bftools>https://codeberg.org/pigeon/bftools</a>
+ <span id=3>[<a class=t href=#3>3</a>]</span> OAEP: <a href=https://en.wikipedia.org/wiki/Optimal_asymmetric_encryption_padding>https://en.wikipedia.org/wiki/Optimal_asymmetric_encryption_padding</a>
+</pre></div><footer class=footer><div class=footer-inner><p><a href=/>Flockless</a> (C) 2021-2026 by
+<a href=https://keyoxide.org/pigeon@flockless.xyz>Joseph</a> (content
+<a rel=license href=https://creativecommons.org/licenses/by-sa/4.0/>CC BY-SA 4.0</a>,
+code <a href=https://opensource.org/license/mit>MIT</a>)<nav class=footer-links><a href=/privacy/>Privacy policy</a>
+<a href=/links/>Webrings</a>
+<a href=https://codeberg.org/pigeon/flockless>Source code</a></nav></div></footer></body></html>
